@@ -1,0 +1,14 @@
+[Unit]
+Description=Commit and push the closed days of the car's log
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rodo
+WorkingDirectory=/home/rodo/byd
+ExecStart=/home/rodo/byd/archive.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/rodo/byd

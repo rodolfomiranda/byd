@@ -3,9 +3,9 @@
 
 The car is read through pyBYD, a client of the API behind the BYD phone app,
 with a guest account the car was shared with, so the owner's phone keeps its
-own session. Every reading asks for the realtime state, the charge and the
-position; nothing is ever sent to the car: no remote-control command and no
-control PIN.
+own session. Every reading asks for the realtime state, the charge, the
+position and the climate; nothing is ever sent to the car: no remote-control
+command and no control PIN.
 
 It asks every five minutes while the car charges or is switched on and every
 fifteen while it is parked, to go easy on BYD's servers and on the car's own
@@ -41,7 +41,7 @@ PARKED_POLL = 900       # and while parked
 IDLE_EVERY = 1800       # seconds between lines while nothing changes
 AUTH_BACKOFF = 3600     # after a rejected login, not to get the account locked
 ERROR_BACKOFF = 600     # the longest wait after other failures
-LOCKED, OPEN, WINDOW_OPEN, GEAR_ON, CHARGING, PLUGGED = 2, 1, 2, 3, 1, 1
+LOCKED, OPEN, WINDOW_OPEN, GEAR_ON, CHARGING, PLUGGED, CLIMATE_ON = 2, 1, 2, 3, 1, 1, 1
 DOORS = ("left_front_door", "right_front_door", "left_rear_door",
          "right_rear_door", "trunk_lid", "forehold")
 LOCKS = ("left_front_door_lock", "right_front_door_lock",
@@ -61,10 +61,18 @@ def dump(model):
     return model.model_dump(mode="json", exclude={"raw"}) if model else {}
 
 
-def build(realtime, charging, gps):
-    """One flat record out of the three answers; a missing answer leaves its
+def number(value):
+    """Some figures come as text."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def build(realtime, charging, gps, hvac):
+    """One flat record out of the four answers; a missing answer leaves its
     fields out rather than guessing them."""
-    r, c, g = dump(realtime), dump(charging), dump(gps)
+    r, c, g, h = dump(realtime), dump(charging), dump(gps), dump(hvac)
     record = {}
     if r:
         record.update(
@@ -81,6 +89,11 @@ def build(realtime, charging, gps):
             windows_open=[k for k in WINDOWS if r.get(k) == WINDOW_OPEN],
             temp_in=r.get("temp_in_car"),
             tires=[r.get(k) for k in TIRES],
+            engine=r.get("engine_status"),
+            ev_kwh_100km=r.get("total_consumption_ev"),
+            fuel_l_100km=r.get("total_consumption_fuel"),
+            recent_kwh_100km=number(r.get("nearest_energy_consumption")),
+            climate=r.get("air_run_state") == CLIMATE_ON,
         )
     if c:
         record.update(
@@ -92,6 +105,8 @@ def build(realtime, charging, gps):
             record["soc"] = c["soc"]
         if record["charging"] and c.get("full_hour") is not None:
             record["full_in_min"] = c["full_hour"] * 60 + (c.get("full_minute") or 0)
+    if h:
+        record["temp_out"] = h.get("temp_out_car")
     if g and g.get("latitude") is not None:
         record.update(lat=g["latitude"], lon=g["longitude"])
     return record
@@ -125,7 +140,8 @@ async def read(client, vin):
     realtime = await client.get_vehicle_realtime(vin)
     charging = await optional(client.get_charging_status, vin, "charging")
     gps = await optional(client.get_gps_info, vin, "gps")
-    return build(realtime, charging, gps)
+    hvac = await optional(client.get_hvac_status, vin, "hvac")
+    return build(realtime, charging, gps, hvac)
 
 
 async def watch(config):

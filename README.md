@@ -39,8 +39,9 @@ on and every 15 while it is parked.
 
 Fields: `soc`, `range_km`, `ev_range_km`, `fuel_pct`, `fuel_range_km`,
 `odometer_km`, `speed`, `on`, `locked`, `doors_open`, `windows_open`,
-`temp_in`, `tires`, `plugged`, `charging`, `charge_kw`, `full_in_min`, `lat`,
-`lon`.
+`temp_in`, `temp_out`, `climate`, `tires`, `engine`, `ev_kwh_100km`,
+`fuel_l_100km`, `recent_kwh_100km`, `plugged`, `charging`, `charge_kw`,
+`full_in_min`, `lat`, `lon`.
 
 ### Install
 
@@ -55,6 +56,16 @@ runs as the `alarm-server` user from `/opt/byd-watch/venv`.
     systemctl status byd-watch
     journalctl -u byd-watch -f
     cat /var/lib/byd-watch/status.json
+
+### Archive
+
+`byd-archive.timer` runs `archive.sh` every night at 00:30 from the server's
+checkout in `~/byd`: it copies the closed days of the log into `data/`,
+commits them as "Daily data update YYYY-MM-DD" and pushes. The readings
+include the car's position.
+
+The server pushes with its own deploy key (`~/.ssh/id_ed25519_byd`, remote
+`git@github-byd:rodolfomiranda/byd.git`, host alias in `~/.ssh/config`).
 
 ### Notes
 
