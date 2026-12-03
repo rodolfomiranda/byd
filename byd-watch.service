@@ -1,0 +1,21 @@
+[Unit]
+Description=Log the car's state from BYD's cloud (read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=alarm-server
+Group=alarm-server
+ExecStart=/opt/byd-watch/venv/bin/python /opt/byd-watch/byd-watch.py
+LogsDirectory=byd-watch
+LogsDirectoryMode=0755
+StateDirectory=byd-watch
+Restart=always
+RestartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

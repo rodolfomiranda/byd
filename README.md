@@ -1,0 +1,65 @@
+# byd
+
+Reads a BYD Song Pro DM-i from BYD's cloud, without the phone app, through
+[pyBYD](https://pypi.org/project/pybyd/), a client of the API behind the app.
+
+Everything here is read-only: no remote-control command is sent and the
+control PIN is never configured.
+
+## Account
+
+BYD allows one session per account, so logging in from a script signs the
+phone out. The car is therefore shared from the owner's account with a second
+(guest) account, and only the guest account is used here.
+
+The account lives on one regional node; a login against the wrong node fails
+with "wrong email or password". This car's account is on the Mexico node
+(`https://dilinkappoversea-mx.byd.auto`), with country `AR`.
+
+## probe.py
+
+One-off check: logs in, lists the vehicles and prints realtime, GPS, charging,
+HVAC and energy data.
+
+    uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt
+    # fill BYD_USERNAME / BYD_PASSWORD in .env (not in git)
+    .venv/bin/python probe.py
+
+## byd-watch
+
+A service that reads the car every 5 minutes while it charges or is switched
+on and every 15 while it is parked.
+
+- `/var/lib/byd-watch/status.json`: the latest reading, rewritten every time.
+  `ok` is false when the reading failed (`error` says why, `last` holds the
+  previous good one).
+- `/var/log/byd-watch/byd-YYYY-MM-DD.jsonl`: a line when the charge level,
+  plug, locks, doors, windows, ignition or odometer change, on every reading
+  while charging or driving, and every 30 minutes otherwise.
+
+Fields: `soc`, `range_km`, `ev_range_km`, `fuel_pct`, `fuel_range_km`,
+`odometer_km`, `speed`, `on`, `locked`, `doors_open`, `windows_open`,
+`temp_in`, `tires`, `plugged`, `charging`, `charge_kw`, `full_in_min`, `lat`,
+`lon`.
+
+### Install
+
+On the server, from a checkout:
+
+    ./install.sh
+
+The first run creates `/etc/byd-watch/config.json` (0640 `root:alarm-server`)
+from `config.example.json`; fill in the guest account and run it again. It
+runs as the `alarm-server` user from `/opt/byd-watch/venv`.
+
+    systemctl status byd-watch
+    journalctl -u byd-watch -f
+    cat /var/lib/byd-watch/status.json
+
+### Notes
+
+- A sleeping car answers with no data; that is logged as `unavailable`, not
+  retried.
+- After a rejected login the service waits an hour before trying again, so a
+  changed password cannot get the account locked.
+- MQTT push is disabled: every reading is a plain request.
