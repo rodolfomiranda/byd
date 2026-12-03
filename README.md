@@ -3,8 +3,8 @@
 Reads a BYD Song Pro DM-i from BYD's cloud, without the phone app, through
 [pyBYD](https://pypi.org/project/pybyd/), a client of the API behind the app.
 
-Everything here is read-only: no remote-control command is sent and the
-control PIN is never configured.
+The service is read-only: it sends no remote-control command and has no
+control PIN. Only `flash.py`, run by hand, sends one.
 
 ## Account
 
@@ -24,6 +24,16 @@ HVAC and energy data.
     uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt
     # fill BYD_USERNAME / BYD_PASSWORD in .env (not in git)
     .venv/bin/python probe.py
+
+## flash.py
+
+Flashes the lights once, the harmless remote command, to check that commands
+work from the guest account. It needs `BYD_CONTROL_PIN` in `.env`: the control
+PIN of the account that logs in, set in the app. The PIN is checked once per
+run and never retried, since BYD locks commands for the day after repeated
+wrong attempts. Nothing else here sends commands.
+
+    .venv/bin/python flash.py
 
 ## byd-watch
 
