@@ -170,6 +170,13 @@ async def watch(config):
                 failures += 1
                 wait = min(60 * 2 ** failures, ERROR_BACKOFF)
                 log.warning("reading failed (%d): %s: %s", failures, type(exc).__name__, exc)
+                if failures >= 2:
+                    # Another login with the same account (flash.py, the app)
+                    # takes this session away, and BYD then answers "service
+                    # busy" (1008) for good; pyBYD's own probe does not see it
+                    # (12 minutes lost on 2026-12-03). A fresh login cures it.
+                    log.info("logging in again")
+                    client.invalidate_session()
                 write_status({"t": now, "ok": False, "error": type(exc).__name__, "last": last})
             else:
                 failures = 0

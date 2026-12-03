@@ -83,4 +83,6 @@ The server pushes with its own deploy key (`~/.ssh/id_ed25519_byd`, remote
   retried.
 - After a rejected login the service waits an hour before trying again, so a
   changed password cannot get the account locked.
+- Another login with the guest account (`flash.py`, the app) takes the
+  service's session away; after two failed readings in a row it logs in again.
 - MQTT push is disabled: every reading is a plain request.
