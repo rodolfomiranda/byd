@@ -18,7 +18,8 @@ from pybyd import BydClient, BydConfig, BydControlPasswordError, BydError
 from probe import load_env
 
 
-async def main() -> int:
+async def main(command: str = "flash_lights") -> int:
+    """Check the PIN once, then send the named pyBYD command."""
     load_env(Path(__file__).with_name(".env"))
     if not os.environ.get("BYD_CONTROL_PIN"):
         print("Set BYD_CONTROL_PIN in .env first.")
@@ -34,7 +35,7 @@ async def main() -> int:
             return 1
         print("PIN accepted")
         try:
-            result = await client.flash_lights(vin)
+            result = await getattr(client, command)(vin)
         except BydError as exc:
             print(f"Command failed: {type(exc).__name__}: {exc}")
             return 1

@@ -1,6 +1,7 @@
 {
   "username": "guest-account@example.com",
   "password": "",
+  "control_pin": "",
   "base_url": "https://dilinkappoversea-mx.byd.auto",
   "country_code": "AR",
   "language": "es",
