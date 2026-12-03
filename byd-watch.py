@@ -4,8 +4,15 @@
 The car is read through pyBYD, a client of the API behind the BYD phone app,
 with a guest account the car was shared with, so the owner's phone keeps its
 own session. Every reading asks for the realtime state, the charge, the
-position and the climate; nothing is ever sent to the car: no remote-control
-command and no control PIN.
+position and the climate. Nothing is sent to the car on its own account.
+
+The one exception is asked for from outside: a line with a command's name on
+the socket in the runtime directory (alarm-server's Telegram bot writes it)
+is sent to the car with this same session, since a second login would take
+the session away. Only the commands in COMMANDS are taken, and only with
+`control_pin` in the config. The PIN is checked once; if BYD rejects it,
+commands stay off until the service is restarted, because BYD locks them for
+the day after repeated wrong attempts.
 
 It asks every five minutes while the car charges or is switched on and every
 fifteen while it is parked, to go easy on BYD's servers and on the car's own
@@ -29,13 +36,19 @@ from pybyd import (
     BydAuthenticationError,
     BydClient,
     BydConfig,
+    BydControlPasswordError,
     BydDataUnavailableError,
     BydError,
+    BydServiceBusyError,
 )
 
 CONFIG = Path(os.environ.get("BYD_CONFIG", "/etc/byd-watch/config.json"))
 OUT = Path(os.environ.get("LOGS_DIRECTORY", "/var/log/byd-watch"))
 STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/byd-watch"))
+SOCKET = Path(os.environ.get("RUNTIME_DIRECTORY", "/run/byd-watch")) / "command.sock"
+# What may be asked through the socket, and the pyBYD call that does it.
+COMMANDS = {"lock": "lock"}
+AFTER_COMMAND = 8       # seconds before reading the car again after a command
 ACTIVE_POLL = 300       # seconds between readings while charging or switched on
 PARKED_POLL = 900       # and while parked
 IDLE_EVERY = 1800       # seconds between lines while nothing changes
@@ -144,8 +157,57 @@ async def read(client, vin):
     return build(realtime, charging, gps, hvac)
 
 
+class Commands:
+    """Commands asked for through the socket, sent with the watcher's session."""
+
+    def __init__(self, client, vin, has_pin, gate, wake):
+        self.client, self.vin, self.gate, self.wake = client, vin, gate, wake
+        # None: not checked yet. False: no PIN, or BYD rejected it.
+        self.pin_ok = None if has_pin else False
+        self.why = None if has_pin else "no_pin"
+
+    async def send(self, name):
+        if name not in COMMANDS:
+            return {"ok": False, "error": "unknown_command"}
+        if self.pin_ok is False:
+            return {"ok": False, "error": self.why}
+        async with self.gate:
+            try:
+                if self.pin_ok is None:
+                    await self.client.verify_command_access(self.vin)
+                    self.pin_ok = True
+                call = getattr(self.client, COMMANDS[name])
+                try:
+                    result = await call(self.vin)
+                except BydServiceBusyError:
+                    # The session was taken by another login: one fresh try.
+                    self.client.invalidate_session()
+                    result = await call(self.vin)
+            except BydControlPasswordError as exc:
+                self.pin_ok, self.why = False, "pin_rejected"
+                log.error("control PIN rejected, commands off until restart: %s", exc)
+                return {"ok": False, "error": "pin_rejected"}
+            except (BydError, OSError, asyncio.TimeoutError) as exc:
+                log.warning("command %s failed: %s: %s", name, type(exc).__name__, exc)
+                return {"ok": False, "error": type(exc).__name__}
+        log.info("command %s: success=%s", name, result.success)
+        asyncio.get_running_loop().call_later(AFTER_COMMAND, self.wake.set)
+        return {"ok": bool(result.success)}
+
+    async def serve(self, reader, writer):
+        try:
+            line = await asyncio.wait_for(reader.readline(), 5)
+            answer = await self.send(line.decode(errors="replace").strip())
+            writer.write(json.dumps(answer).encode() + b"\n")
+            await writer.drain()
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+
+
 async def watch(config):
-    last, last_line, failures = None, 0.0, 0
+    gate, wake = asyncio.Lock(), asyncio.Event()
     async with BydClient(config) as client:
         await client.login()
         vehicles = await client.get_vehicles()
@@ -155,41 +217,57 @@ async def watch(config):
         vin = wanted or vehicles[0].vin
         log.info("watching %s (%d vehicle(s) in the account)",
                  vehicles[0].model_name if not wanted else vin, len(vehicles))
-        while True:
-            now = datetime.now().astimezone().isoformat(timespec="seconds")
-            wait = PARKED_POLL
-            try:
+        commands = Commands(client, vin, bool(config.control_pin), gate, wake)
+        server = await asyncio.start_unix_server(commands.serve, path=SOCKET)
+        try:
+            await poll(client, vin, gate, wake)
+        finally:
+            server.close()
+
+
+async def poll(client, vin, gate, wake):
+    last, last_line, failures = None, 0.0, 0
+    while True:
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        wait = PARKED_POLL
+        try:
+            async with gate:
                 record = {"t": now, **await read(client, vin)}
-            except BydDataUnavailableError as exc:
-                # The car sleeps or has no signal: not a failure worth a retry.
-                log.info("no data: %s", exc)
-                write_status({"t": now, "ok": False, "error": "unavailable", "last": last})
-            except BydAuthenticationError:
-                raise
-            except (BydError, OSError, asyncio.TimeoutError) as exc:
-                failures += 1
-                wait = min(60 * 2 ** failures, ERROR_BACKOFF)
-                log.warning("reading failed (%d): %s: %s", failures, type(exc).__name__, exc)
-                if failures >= 2:
-                    # Another login with the same account (flash.py, the app)
-                    # takes this session away, and BYD then answers "service
-                    # busy" (1008) for good; pyBYD's own probe does not see it
-                    # (12 minutes lost on 2026-12-03). A fresh login cures it.
-                    log.info("logging in again")
-                    client.invalidate_session()
-                write_status({"t": now, "ok": False, "error": type(exc).__name__, "last": last})
-            else:
-                failures = 0
-                active = record.get("charging") or record.get("on")
-                changed = last is None or any(record.get(k) != last.get(k) for k in EVENTS)
-                due = time.monotonic() - last_line >= (ACTIVE_POLL if active else IDLE_EVERY) - 5
-                if changed or due:
-                    append(record)
-                    last_line = time.monotonic()
-                write_status({"ok": True, **record})
-                last = record
-                wait = ACTIVE_POLL if active else PARKED_POLL
-            await asyncio.sleep(wait)
+        except BydDataUnavailableError as exc:
+            # The car sleeps or has no signal: not a failure worth a retry.
+            log.info("no data: %s", exc)
+            write_status({"t": now, "ok": False, "error": "unavailable", "last": last})
+        except BydAuthenticationError:
+            raise
+        except (BydError, OSError, asyncio.TimeoutError) as exc:
+            failures += 1
+            wait = min(60 * 2 ** failures, ERROR_BACKOFF)
+            log.warning("reading failed (%d): %s: %s", failures, type(exc).__name__, exc)
+            if failures >= 2:
+                # Another login with the same account (flash.py, the app)
+                # takes this session away, and BYD then answers "service
+                # busy" (1008) for good; pyBYD's own probe does not see it
+                # (12 minutes lost on 2026-12-03). A fresh login cures it.
+                log.info("logging in again")
+                client.invalidate_session()
+            write_status({"t": now, "ok": False, "error": type(exc).__name__, "last": last})
+        else:
+            failures = 0
+            active = record.get("charging") or record.get("on")
+            changed = last is None or any(record.get(k) != last.get(k) for k in EVENTS)
+            due = time.monotonic() - last_line >= (ACTIVE_POLL if active else IDLE_EVERY) - 5
+            if changed or due:
+                append(record)
+                last_line = time.monotonic()
+            write_status({"ok": True, **record})
+            last = record
+            wait = ACTIVE_POLL if active else PARKED_POLL
+        # A command cuts the wait short, to show its effect soon.
+        try:
+            await asyncio.wait_for(wake.wait(), wait)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
 
 
 def load_config():
@@ -201,6 +279,7 @@ def load_config():
         country_code=cfg.get("country_code", "AR"),
         language=cfg.get("language", "es"),
         time_zone=cfg.get("time_zone", "America/Argentina/Buenos_Aires"),
+        control_pin=cfg.get("control_pin") or None,
         mqtt_enabled=False,
     )
 

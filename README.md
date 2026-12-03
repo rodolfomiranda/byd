@@ -3,8 +3,8 @@
 Reads a BYD Song Pro DM-i from BYD's cloud, without the phone app, through
 [pyBYD](https://pypi.org/project/pybyd/), a client of the API behind the app.
 
-The service is read-only: it sends no remote-control command and never reads
-the control PIN. Only `flash.py` and `lock.py`, run by hand, send one.
+The service only reads on its own account. Commands come from `flash.py` and
+`lock.py`, run by hand, or from the service's command socket (see below).
 
 ## Account
 
@@ -68,11 +68,23 @@ On the server, from a checkout:
 The first run creates `/etc/byd-watch/config.json` (0640 `root:alarm-server`)
 from `config.example.json`; fill in the guest account and run it again. It
 runs as the `alarm-server` user from `/opt/byd-watch/venv`. `control_pin` in
-that file is kept for commands sent from the server; byd-watch ignores it.
+that file is the control PIN for the command socket; without it the service
+refuses commands.
 
     systemctl status byd-watch
     journalctl -u byd-watch -f
     cat /var/lib/byd-watch/status.json
+
+### Commands
+
+The service listens on `/run/byd-watch/command.sock`. A line with a command's
+name is sent to the car with the service's own session (a second login would
+take that session away) and answered with one JSON line, `{"ok": true}` or
+`{"ok": false, "error": "..."}`. Only `lock` is taken. alarm-server's Telegram
+bot uses it for `/trabar` (homebridge repo); both run as `alarm-server`.
+
+The PIN is checked once. If BYD rejects it, commands stay off until the
+service is restarted.
 
 ### Archive
 
