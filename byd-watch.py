@@ -107,6 +107,10 @@ def build(realtime, charging, gps, hvac):
             fuel_l_100km=r.get("total_consumption_fuel"),
             recent_kwh_100km=number(r.get("nearest_energy_consumption")),
             climate=r.get("air_run_state") == CLIMATE_ON,
+            # As BYD gives them: whether the car is reachable, and when the
+            # car last reported (an old stamp means a cached answer).
+            online=r.get("online_state"),
+            reported=r.get("timestamp"),
         )
     if c:
         record.update(

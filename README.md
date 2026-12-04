@@ -57,7 +57,8 @@ Fields: `soc`, `range_km`, `ev_range_km`, `fuel_pct`, `fuel_range_km`,
 `odometer_km`, `speed`, `on`, `locked`, `doors_open`, `windows_open`,
 `temp_in`, `temp_out`, `climate`, `tires`, `engine`, `ev_kwh_100km`,
 `fuel_l_100km`, `recent_kwh_100km`, `plugged`, `charging`, `charge_kw`,
-`full_in_min`, `lat`, `lon`.
+`full_in_min`, `lat`, `lon`, `online` and `reported` (BYD's reachable flag and
+the time of the car's report, as given).
 
 ### Install
 
