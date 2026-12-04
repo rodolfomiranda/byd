@@ -124,8 +124,11 @@ def build(realtime, charging, gps, hvac):
             record["full_in_min"] = c["full_hour"] * 60 + (c.get("full_minute") or 0)
     if h:
         record["temp_out"] = h.get("temp_out_car")
-    if g and g.get("latitude") is not None:
-        record.update(lat=g["latitude"], lon=g["longitude"])
+    # An answer can come back empty (0, 0, no time): one in three did when
+    # asked every 20 seconds on 2026-12-03. Better no position than that one.
+    if g and (g.get("latitude") or g.get("longitude")):
+        record.update(lat=g["latitude"], lon=g["longitude"],
+                      gps_reported=g.get("gps_timestamp"))
     return record
 
 
