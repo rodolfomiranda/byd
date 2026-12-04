@@ -14,11 +14,13 @@ the session away. Only the commands in COMMANDS are taken, and only with
 commands stay off until the service is restarted, because BYD locks them for
 the day after repeated wrong attempts.
 
-It asks every five minutes while the car charges or is switched on and every
-fifteen while it is parked, to go easy on BYD's servers and on the car's own
-modem. A line goes to the day's log when something worth knowing changes
-(charge level, plug, locks, doors, windows, ignition, odometer), on every
-reading while it charges or drives, and otherwise every half hour. The status
+It asks every minute while the car is switched on (state and position only),
+every five while it charges and for an hour after it was last used, and every
+fifteen once it has been parked for longer, to go easy on BYD's servers and
+on the car's own modem. A line goes to the day's log when something worth
+knowing changes (charge level, plug, locks, doors, windows, ignition,
+odometer), on every reading while it charges or drives, and otherwise every
+half hour. The status
 file is rewritten on every reading, also when the reading fails, for other
 services to pick up.
 
@@ -49,8 +51,10 @@ SOCKET = Path(os.environ.get("RUNTIME_DIRECTORY", "/run/byd-watch")) / "command.
 # What may be asked through the socket, and the pyBYD call that does it.
 COMMANDS = {"lock": "lock"}
 AFTER_COMMAND = 8       # seconds before reading the car again after a command
-ACTIVE_POLL = 300       # seconds between readings while charging or switched on
-PARKED_POLL = 900       # and while parked
+MOVING_POLL = 60        # seconds between readings while switched on
+ACTIVE_POLL = 300       # while charging, and for RECENT after it was last used
+PARKED_POLL = 900       # and once parked for longer
+RECENT = 3600
 IDLE_EVERY = 1800       # seconds between lines while nothing changes
 AUTH_BACKOFF = 3600     # after a rejected login, not to get the account locked
 ERROR_BACKOFF = 600     # the longest wait after other failures
@@ -66,6 +70,10 @@ TIRES = ("left_front_tire_pressure", "right_front_tire_pressure",
 # A change in any of these writes a line at once.
 EVENTS = ("soc", "plugged", "charging", "locked", "doors_open",
           "windows_open", "on", "odometer_km")
+# Somebody is at the car: a change in any of these keeps the readings close.
+USE = ("plugged", "locked", "doors_open", "windows_open", "on", "odometer_km")
+# What a reading on the move does not ask for stays as it last was.
+KEPT = ("plugged", "charging", "temp_out")
 
 log = logging.getLogger("byd-watch")
 
@@ -156,11 +164,12 @@ async def optional(call, vin, what):
         return None
 
 
-async def read(client, vin):
+async def read(client, vin, moving=False):
+    """On the move only the state and the position are asked for."""
     realtime = await client.get_vehicle_realtime(vin)
-    charging = await optional(client.get_charging_status, vin, "charging")
+    charging = None if moving else await optional(client.get_charging_status, vin, "charging")
     gps = await optional(client.get_gps_info, vin, "gps")
-    hvac = await optional(client.get_hvac_status, vin, "hvac")
+    hvac = None if moving else await optional(client.get_hvac_status, vin, "hvac")
     return build(realtime, charging, gps, hvac)
 
 
@@ -233,13 +242,17 @@ async def watch(config):
 
 
 async def poll(client, vin, gate, wake):
-    last, last_line, failures = None, 0.0, 0
+    last, last_line, failures, used = None, 0.0, 0, None
     while True:
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         wait = PARKED_POLL
+        moving = bool(last and last.get("on"))
         try:
             async with gate:
-                record = {"t": now, **await read(client, vin)}
+                record = {"t": now, **await read(client, vin, moving)}
+            if moving:
+                for k in KEPT:
+                    record.setdefault(k, last.get(k))
         except BydDataUnavailableError as exc:
             # The car sleeps or has no signal: not a failure worth a retry.
             log.info("no data: %s", exc)
@@ -260,15 +273,18 @@ async def poll(client, vin, gate, wake):
             write_status({"t": now, "ok": False, "error": type(exc).__name__, "last": last})
         else:
             failures = 0
-            active = record.get("charging") or record.get("on")
+            on, charging = record.get("on"), record.get("charging")
             changed = last is None or any(record.get(k) != last.get(k) for k in EVENTS)
-            due = time.monotonic() - last_line >= (ACTIVE_POLL if active else IDLE_EVERY) - 5
-            if changed or due:
+            if on or (last and any(record.get(k) != last.get(k) for k in USE)):
+                used = time.monotonic()
+            recent = used is not None and time.monotonic() - used < RECENT
+            wait = MOVING_POLL if on else ACTIVE_POLL if charging or recent else PARKED_POLL
+            every = MOVING_POLL if on else ACTIVE_POLL if charging else IDLE_EVERY
+            if changed or time.monotonic() - last_line >= every - 5:
                 append(record)
                 last_line = time.monotonic()
             write_status({"ok": True, **record})
             last = record
-            wait = ACTIVE_POLL if active else PARKED_POLL
         # A command cuts the wait short, to show its effect soon.
         try:
             await asyncio.wait_for(wake.wait(), wait)

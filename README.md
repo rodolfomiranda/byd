@@ -43,8 +43,10 @@ Locks the doors, under the same rules as `flash.py`.
 
 ## byd-watch
 
-A service that reads the car every 5 minutes while it charges or is switched
-on and every 15 while it is parked.
+A service that reads the car every minute while it is switched on (state and
+position only), every 5 while it charges and for an hour after it was last
+used (ignition, plug, locks, doors, windows, odometer), and every 15 once it
+has been parked for longer.
 
 - `/var/lib/byd-watch/status.json`: the latest reading, rewritten every time.
   `ok` is false when the reading failed (`error` says why, `last` holds the
