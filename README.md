@@ -61,7 +61,9 @@ Fields: `soc`, `range_km`, `ev_range_km`, `fuel_pct`, `fuel_range_km`,
 `fuel_l_100km`, `recent_kwh_100km`, `plugged`, `charging`, `charge_kw`,
 `full_in_min`, `lat`, `lon`, `gps_reported` (the time of that position),
 `online` and `reported` (BYD's reachable flag and the time of the car's report,
-as given).
+as given), `power_gear` (1 off, 2 starting, 3 on), `vehicle_state` (0 off,
+2 on) and `ok_light` (the ignition as BYD gives it; `on` is `power_gear == 3`
+and has read true on a parked car).
 
 ### Install
 

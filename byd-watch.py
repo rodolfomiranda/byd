@@ -119,6 +119,11 @@ def build(realtime, charging, gps, hvac):
             # car last reported (an old stamp means a cached answer).
             online=r.get("online_state"),
             reported=r.get("timestamp"),
+            # The ignition as BYD gives it, to find out which of the three
+            # tells a running car: "on" alone has read true on a parked one.
+            power_gear=r.get("power_gear"),
+            vehicle_state=r.get("vehicle_state"),
+            ok_light=r.get("ok_light"),
         )
     if c:
         record.update(
