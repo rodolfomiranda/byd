@@ -56,7 +56,8 @@ has been parked for longer.
   while charging or driving, and every 30 minutes otherwise.
 
 Fields: `soc`, `range_km`, `ev_range_km`, `fuel_pct`, `fuel_range_km`,
-`odometer_km`, `speed`, `on`, `locked`, `doors_open`, `windows_open`,
+`odometer_km`, `speed`, `on`, `locked`, `locks` (each lock as BYD gives it,
+2 is locked), `doors_open`, `windows_open`,
 `temp_in`, `temp_out`, `climate`, `tires`, `engine`, `ev_kwh_100km`,
 `fuel_l_100km`, `recent_kwh_100km`, `plugged`, `charging`, `charge_kw`,
 `full_in_min`, `lat`, `lon`, `gps_reported` (the time of that position),

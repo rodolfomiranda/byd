@@ -106,6 +106,9 @@ def build(realtime, charging, gps, hvac):
             speed=r.get("speed"),
             on=r.get("power_gear") == GEAR_ON,
             locked=all(r.get(k) == LOCKED for k in LOCKS),
+            # Each lock as BYD gives it: a locked car has read unlocked for
+            # one reading, perhaps a value missing as it wakes.
+            locks=[r.get(k) for k in LOCKS],
             doors_open=[k for k in DOORS if r.get(k) == OPEN],
             windows_open=[k for k in WINDOWS if r.get(k) == WINDOW_OPEN],
             temp_in=r.get("temp_in_car"),
